@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/capture_constants.dart';
 import '../../core/test_id_generator.dart';
+import '../../models/detection_run_record.dart';
 import '../../models/test_log_record.dart';
 
 /// Local storage for immutable originals and the schema-v1 test ledger.
@@ -13,6 +14,7 @@ class CaptureRepository {
 
   Directory? _rootDirectory;
   File? _ledgerFile;
+  File? _detectionRunsFile;
 
   Future<void> initialize() async {
     final documents = await getApplicationDocumentsDirectory();
@@ -39,6 +41,13 @@ class CaptureRepository {
     }
     if (!await _ledgerFile!.exists()) {
       await _ledgerFile!.writeAsString(encodeLedger(const []));
+    }
+
+    _detectionRunsFile = File(
+      '${_rootDirectory!.path}${Platform.pathSeparator}detection-runs-schema-v1.json',
+    );
+    if (!await _detectionRunsFile!.exists()) {
+      await _detectionRunsFile!.writeAsString(encodeDetectionRuns(const []));
     }
   }
 
@@ -67,6 +76,11 @@ class CaptureRepository {
   Future<File> ledgerFile() async {
     await _ensureInitialized();
     return _ledgerFile!;
+  }
+
+  Future<File> detectionRunsFile() async {
+    await _ensureInitialized();
+    return _detectionRunsFile!;
   }
 
   Future<List<TestLogRecord>> loadRecords() async {
@@ -138,10 +152,52 @@ class CaptureRepository {
     await _ledgerFile!.writeAsString(encodeLedger(captures));
   }
 
+  Future<List<DetectionRunRecord>> loadDetectionRuns() async {
+    await _ensureInitialized();
+    final raw = await _detectionRunsFile!.readAsString();
+    if (raw.trim().isEmpty) {
+      return [];
+    }
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    final runs = decoded['runs'] as List? ?? const [];
+    return runs
+        .map(
+          (run) =>
+              DetectionRunRecord.fromJson((run as Map).cast<String, dynamic>()),
+        )
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  }
+
+  Future<List<DetectionRunRecord>> loadDetectionRunsForTest(
+    String testId,
+  ) async {
+    final runs = await loadDetectionRuns();
+    return runs.where((run) => run.testId == testId).toList();
+  }
+
+  Future<void> saveDetectionRun(DetectionRunRecord run) async {
+    await _ensureInitialized();
+    final runs = await loadDetectionRuns();
+    if (runs.any((existing) => existing.runId == run.runId)) {
+      throw StateError('Detection run already exists: ${run.runId}');
+    }
+    runs.add(run);
+    runs.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    await _detectionRunsFile!.writeAsString(encodeDetectionRuns(runs));
+  }
+
   String encodeLedger(List<TestLogRecord> records) {
     return const JsonEncoder.withIndent('  ').convert({
       'schemaVersion': CaptureConstants.captureSchemaVersion,
       'records': records.map((record) => record.toJson()).toList(),
+    });
+  }
+
+  String encodeDetectionRuns(List<DetectionRunRecord> runs) {
+    return const JsonEncoder.withIndent('  ').convert({
+      'schemaVersion': 1,
+      'runs': runs.map((run) => run.toJson()).toList(),
     });
   }
 

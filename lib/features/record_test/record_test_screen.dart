@@ -5,15 +5,21 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/capture_constants.dart';
 import '../../core/formatters.dart';
+import '../../models/detection_settings.dart';
 import '../../models/sensitivity_preset.dart';
 import '../../models/test_log_record.dart';
 import '../../services/audio/original_hash_service.dart';
 import '../../services/audio/pcm_wav_recorder.dart';
 import '../../services/audio/wav_inspector.dart';
+import '../../services/audio/wav_pcm_reader.dart';
+import '../../services/detection/break_detection_engine.dart';
+import '../../services/detection/comparison_service.dart';
 import '../../services/device/device_snapshot_service.dart';
 import '../../services/storage/test_bundle_exporter.dart';
 import '../../widgets/app_scope.dart';
 import '../../widgets/level_meter.dart';
+import '../compare/compare_screen.dart';
+import '../preset_tuning/preset_tuning_screen.dart';
 import '../waveform_review/waveform_review_screen.dart';
 
 class RecordTestScreen extends StatefulWidget {
@@ -31,6 +37,9 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
   final _hashService = const OriginalHashService();
   final _deviceService = DeviceSnapshotService();
   final _bundleExporter = const TestBundleExporter();
+  final _wavReader = const WavPcmReader();
+  final _detectionEngine = const BreakDetectionEngine();
+  final _comparisonService = const ComparisonService();
 
   Future<List<TestLogRecord>> _recordsFuture = Future.value(const []);
   Timer? _timer;
@@ -42,6 +51,7 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
   bool _busy = true;
   bool _exporting = false;
   String? _activeTestId;
+  String? _processingTestId;
   String? _error;
 
   @override
@@ -199,6 +209,34 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
                   : const Icon(Icons.ios_share),
               label: const Text('Export Test Bundle'),
             ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _recording
+                  ? null
+                  : () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const CompareScreen(),
+                        ),
+                      );
+                    },
+              icon: const Icon(Icons.compare_arrows),
+              label: const Text('Compare Results'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _recording
+                  ? null
+                  : () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const PresetTuningScreen(),
+                        ),
+                      );
+                    },
+              icon: const Icon(Icons.tune),
+              label: const Text('Preset Tuning'),
+            ),
             const SizedBox(height: 12),
             FutureBuilder<List<TestLogRecord>>(
               future: _recordsFuture,
@@ -218,6 +256,8 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
                           child: _TestLogTile(
                             record: record,
                             onChanged: _reloadRecords,
+                            processing: _processingTestId == record.testId,
+                            onRunDetection: () => _runDetection(record),
                           ),
                         ),
                       )
@@ -407,6 +447,57 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
       }
     }
   }
+
+  Future<void> _runDetection(TestLogRecord record) async {
+    final repository = AppScope.of(context).captureRepository;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _processingTestId = record.testId;
+      _error = null;
+    });
+
+    try {
+      final waveform = await _wavReader.read(record.capture.wavFilePath);
+      final settings = DetectionSettings.forPreset(
+        SensitivityPreset.fromLabel(record.input.sensitivityPreset),
+        detectionVersion: record.detectionEngineVersion,
+      );
+      final autoResult = _detectionEngine.detect(
+        waveform: waveform,
+        travelDistanceInches: record.input.travelDistanceInches,
+        settings: settings,
+      );
+      final manual = record.manualResult;
+      final hasManual = manual.speedMph != null;
+      final updated = record.copyWith(
+        autoResult: autoResult,
+        comparison: hasManual
+            ? _comparisonService.compare(
+                autoResult: autoResult,
+                manualResult: manual,
+              )
+            : record.comparison,
+      );
+      await repository.saveRecord(updated);
+      if (!mounted) {
+        return;
+      }
+      await _reloadRecords();
+      final grade = autoResult.engineSelfGrade?.label ?? 'Pending';
+      messenger.showSnackBar(
+        SnackBar(content: Text('${record.testId} detection saved: $grade')),
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _error = error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _processingTestId = null);
+      }
+    }
+  }
 }
 
 class _ContractPanel extends StatelessWidget {
@@ -544,10 +635,17 @@ class _RecordingPanel extends StatelessWidget {
 }
 
 class _TestLogTile extends StatelessWidget {
-  const _TestLogTile({required this.record, required this.onChanged});
+  const _TestLogTile({
+    required this.record,
+    required this.onChanged,
+    required this.processing,
+    required this.onRunDetection,
+  });
 
   final TestLogRecord record;
   final VoidCallback onChanged;
+  final bool processing;
+  final VoidCallback onRunDetection;
 
   @override
   Widget build(BuildContext context) {
@@ -569,19 +667,37 @@ class _TestLogTile extends StatelessWidget {
         '${record.capture.audioEncoding}, ${record.capture.sampleRateHz} Hz, '
         '${record.capture.channels} ch, sha256 $hashPrefix',
       ),
-      trailing: IconButton(
-        tooltip: 'Review waveform',
-        onPressed: () async {
-          final changed = await Navigator.of(context).push<bool>(
-            MaterialPageRoute<bool>(
-              builder: (_) => WaveformReviewScreen(testId: record.testId),
+      trailing: SizedBox(
+        width: 96,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: 'Run detection',
+              onPressed: processing ? null : onRunDetection,
+              icon: processing
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.auto_awesome),
             ),
-          );
-          if (changed == true) {
-            onChanged();
-          }
-        },
-        icon: const Icon(Icons.waves),
+            IconButton(
+              tooltip: 'Review waveform',
+              onPressed: () async {
+                final changed = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute<bool>(
+                    builder: (_) => WaveformReviewScreen(testId: record.testId),
+                  ),
+                );
+                if (changed == true) {
+                  onChanged();
+                }
+              },
+              icon: const Icon(Icons.waves),
+            ),
+          ],
+        ),
       ),
       isThreeLine: true,
     );

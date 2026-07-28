@@ -17,6 +17,13 @@ class TestBundleExporter {
         repository.encodeLedger(records),
       ),
     );
+    final detectionRuns = await repository.loadDetectionRuns();
+    archive.addFile(
+      ArchiveFile.string(
+        'detection-runs-schema-v1.json',
+        repository.encodeDetectionRuns(detectionRuns),
+      ),
+    );
 
     for (final record in records) {
       final wavFile = File(record.capture.wavFilePath);
