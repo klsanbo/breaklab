@@ -1,4 +1,4 @@
-import 'package:break_speed_tester/core/test_id_generator.dart';
+import 'package:breaklab_tester/core/test_id_generator.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

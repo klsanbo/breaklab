@@ -9,7 +9,7 @@ import '../../models/detection_settings.dart';
 import '../../models/sensitivity_preset.dart';
 import '../../models/test_log_record.dart';
 import '../../services/audio/wav_pcm_reader.dart';
-import '../../services/detection/break_detection_engine.dart';
+import '../../services/detection/breaklab_detection_engine.dart';
 import '../../services/detection/comparison_service.dart';
 import '../../widgets/app_scope.dart';
 
@@ -23,7 +23,7 @@ class PresetTuningScreen extends StatefulWidget {
 class _PresetTuningScreenState extends State<PresetTuningScreen> {
   final _versionController = TextEditingController(text: '0.1.1');
   final _reader = const WavPcmReader();
-  final _engine = const BreakDetectionEngine();
+  final _engine = const BreakLabDetectionEngine();
   final _comparison = const ComparisonService();
 
   late Future<_TuningLoad> _loadFuture;

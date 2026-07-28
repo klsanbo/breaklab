@@ -1,7 +1,7 @@
-import 'package:break_speed_tester/models/detection_run_record.dart';
-import 'package:break_speed_tester/models/detection_settings.dart';
-import 'package:break_speed_tester/models/sensitivity_preset.dart';
-import 'package:break_speed_tester/models/test_log_record.dart';
+import 'package:breaklab_tester/models/detection_run_record.dart';
+import 'package:breaklab_tester/models/detection_settings.dart';
+import 'package:breaklab_tester/models/sensitivity_preset.dart';
+import 'package:breaklab_tester/models/test_log_record.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

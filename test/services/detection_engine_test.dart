@@ -1,11 +1,11 @@
 import 'dart:typed_data';
 
-import 'package:break_speed_tester/models/detection_settings.dart';
-import 'package:break_speed_tester/models/sensitivity_preset.dart';
-import 'package:break_speed_tester/models/test_log_record.dart';
-import 'package:break_speed_tester/models/wav_audio_info.dart';
-import 'package:break_speed_tester/models/waveform_data.dart';
-import 'package:break_speed_tester/services/detection/break_detection_engine.dart';
+import 'package:breaklab_tester/models/detection_settings.dart';
+import 'package:breaklab_tester/models/sensitivity_preset.dart';
+import 'package:breaklab_tester/models/test_log_record.dart';
+import 'package:breaklab_tester/models/wav_audio_info.dart';
+import 'package:breaklab_tester/models/waveform_data.dart';
+import 'package:breaklab_tester/services/detection/breaklab_detection_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -18,7 +18,7 @@ void main() {
     samples[9600] = 16000;
     samples[24000] = 22000;
 
-    const engine = BreakDetectionEngine();
+    const engine = BreakLabDetectionEngine();
     final result = engine.detect(
       waveform: _waveform(samples, sampleRateHz),
       travelDistanceInches: 100,
@@ -35,7 +35,7 @@ void main() {
   });
 
   test('failed detection returns unreliable with nullable speed fields', () {
-    const engine = BreakDetectionEngine();
+    const engine = BreakLabDetectionEngine();
     final result = engine.detect(
       waveform: _waveform(Int16List(48000), 48000),
       travelDistanceInches: 100,

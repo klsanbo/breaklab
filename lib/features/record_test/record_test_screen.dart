@@ -12,7 +12,7 @@ import '../../services/audio/original_hash_service.dart';
 import '../../services/audio/pcm_wav_recorder.dart';
 import '../../services/audio/wav_inspector.dart';
 import '../../services/audio/wav_pcm_reader.dart';
-import '../../services/detection/break_detection_engine.dart';
+import '../../services/detection/breaklab_detection_engine.dart';
 import '../../services/detection/comparison_service.dart';
 import '../../services/device/device_snapshot_service.dart';
 import '../../services/storage/test_bundle_exporter.dart';
@@ -38,7 +38,7 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
   final _deviceService = DeviceSnapshotService();
   final _bundleExporter = const TestBundleExporter();
   final _wavReader = const WavPcmReader();
-  final _detectionEngine = const BreakDetectionEngine();
+  final _detectionEngine = const BreakLabDetectionEngine();
   final _comparisonService = const ComparisonService();
 
   Future<List<TestLogRecord>> _recordsFuture = Future.value(const []);
@@ -106,7 +106,7 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Break Speed Tester')),
+      appBar: AppBar(title: const Text('BreakLab Tester')),
       body: Form(
         key: _formKey,
         child: ListView(
@@ -421,8 +421,8 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
       final result = await SharePlus.instance.share(
         ShareParams(
           files: [XFile(bundle.path)],
-          subject: 'Break Speed Tester bundle',
-          text: 'Break Speed Tester schema-v1 ledger and original WAV files.',
+          subject: 'BreakLab Tester bundle',
+          text: 'BreakLab Tester schema-v1 ledger and original WAV files.',
         ),
       );
       if (!mounted) {

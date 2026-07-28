@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:break_speed_tester/services/audio/wav_inspector.dart';
+import 'package:breaklab_tester/services/audio/wav_inspector.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

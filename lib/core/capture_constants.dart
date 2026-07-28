@@ -2,7 +2,7 @@
 class CaptureConstants {
   const CaptureConstants._();
 
-  static const appName = 'Break Speed Tester';
+  static const appName = 'BreakLab Tester';
   static const buildVersion = '0.1.0+1';
   static const detectionEngineVersion = '0.1.0';
   static const captureSchemaVersion = 1;

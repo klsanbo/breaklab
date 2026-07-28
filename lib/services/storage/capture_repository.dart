@@ -19,7 +19,7 @@ class CaptureRepository {
   Future<void> initialize() async {
     final documents = await getApplicationDocumentsDirectory();
     _rootDirectory = Directory(
-      '${documents.path}${Platform.pathSeparator}break-speed-tester',
+      '${documents.path}${Platform.pathSeparator}breaklab-tester',
     );
     if (!await _rootDirectory!.exists()) {
       await _rootDirectory!.create(recursive: true);
@@ -56,7 +56,7 @@ class CaptureRepository {
     if (root == null) {
       final documents = await getApplicationDocumentsDirectory();
       return Directory(
-        '${documents.path}${Platform.pathSeparator}break-speed-tester${Platform.pathSeparator}originals',
+        '${documents.path}${Platform.pathSeparator}breaklab-tester${Platform.pathSeparator}originals',
       );
     }
     return Directory('${root.path}${Platform.pathSeparator}originals');
@@ -207,7 +207,7 @@ class CaptureRepository {
         .toIso8601String()
         .replaceAll(':', '')
         .replaceAll('.', '-');
-    return '${exports.path}${Platform.pathSeparator}break-speed-tester-bundle-$timestamp.zip';
+    return '${exports.path}${Platform.pathSeparator}breaklab-tester-bundle-$timestamp.zip';
   }
 
   Future<void> _ensureInitialized() async {

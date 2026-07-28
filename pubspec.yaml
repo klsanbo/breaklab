@@ -1,4 +1,4 @@
-name: break_speed_tester
+name: breaklab_tester
 description: "Private developer tool for recording immutable PCM WAV pool break tests."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.

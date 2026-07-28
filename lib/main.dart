@@ -10,11 +10,11 @@ Future<void> main() async {
   final captureRepository = CaptureRepository();
   await captureRepository.initialize();
 
-  runApp(BreakSpeedTesterApp(captureRepository: captureRepository));
+  runApp(BreakLabTesterApp(captureRepository: captureRepository));
 }
 
-class BreakSpeedTesterApp extends StatelessWidget {
-  const BreakSpeedTesterApp({super.key, required this.captureRepository});
+class BreakLabTesterApp extends StatelessWidget {
+  const BreakLabTesterApp({super.key, required this.captureRepository});
 
   final CaptureRepository captureRepository;
 
@@ -28,7 +28,7 @@ class BreakSpeedTesterApp extends StatelessWidget {
     return AppScope(
       captureRepository: captureRepository,
       child: MaterialApp(
-        title: 'Break Speed Tester',
+        title: 'BreakLab Tester',
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,

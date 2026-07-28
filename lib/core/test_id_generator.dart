@@ -1,4 +1,4 @@
-/// Generates Break Speed Tester IDs in the required BST-YYYYMMDD-#### format.
+/// Generates BreakLab Tester IDs in the required BST-YYYYMMDD-#### format.
 class TestIdGenerator {
   const TestIdGenerator();
 

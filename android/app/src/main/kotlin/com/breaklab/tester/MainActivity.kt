@@ -1,4 +1,4 @@
-package com.breaklab.break_speed_tester
+package com.breaklab.tester
 
 import io.flutter.embedding.android.FlutterActivity
 

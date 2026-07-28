@@ -1,5 +1,5 @@
-import 'package:break_speed_tester/core/speed_math.dart';
-import 'package:break_speed_tester/models/test_log_record.dart';
+import 'package:breaklab_tester/core/speed_math.dart';
+import 'package:breaklab_tester/models/test_log_record.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

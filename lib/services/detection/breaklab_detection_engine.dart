@@ -6,8 +6,8 @@ import '../../models/test_log_record.dart';
 import '../../models/waveform_data.dart';
 
 /// Deterministic v0.1.0 transient detector for pool break audio.
-class BreakDetectionEngine {
-  const BreakDetectionEngine();
+class BreakLabDetectionEngine {
+  const BreakLabDetectionEngine();
 
   AutoDetectionResult detect({
     required WaveformData waveform,

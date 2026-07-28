@@ -1,7 +1,7 @@
-import 'package:break_speed_tester/core/capture_constants.dart';
-import 'package:break_speed_tester/models/device_snapshot.dart';
-import 'package:break_speed_tester/models/test_log_record.dart';
-import 'package:break_speed_tester/models/wav_audio_info.dart';
+import 'package:breaklab_tester/core/capture_constants.dart';
+import 'package:breaklab_tester/models/device_snapshot.dart';
+import 'package:breaklab_tester/models/test_log_record.dart';
+import 'package:breaklab_tester/models/wav_audio_info.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

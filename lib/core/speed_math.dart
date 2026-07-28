@@ -1,6 +1,6 @@
 import '../models/test_log_record.dart';
 
-/// Shared sample-index timing and break-speed math.
+/// Shared sample-index timing and break speed math.
 class SpeedMath {
   const SpeedMath._();
 
