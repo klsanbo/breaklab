@@ -1,0 +1,607 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../../core/capture_constants.dart';
+import '../../core/formatters.dart';
+import '../../models/sensitivity_preset.dart';
+import '../../models/test_log_record.dart';
+import '../../services/audio/original_hash_service.dart';
+import '../../services/audio/pcm_wav_recorder.dart';
+import '../../services/audio/wav_inspector.dart';
+import '../../services/device/device_snapshot_service.dart';
+import '../../services/storage/test_bundle_exporter.dart';
+import '../../widgets/app_scope.dart';
+import '../../widgets/level_meter.dart';
+import '../waveform_review/waveform_review_screen.dart';
+
+class RecordTestScreen extends StatefulWidget {
+  const RecordTestScreen({super.key});
+
+  @override
+  State<RecordTestScreen> createState() => _RecordTestScreenState();
+}
+
+class _RecordTestScreenState extends State<RecordTestScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _distanceController = TextEditingController(text: '100.00');
+  final _recorder = PcmWavRecorder();
+  final _wavInspector = const WavInspector();
+  final _hashService = const OriginalHashService();
+  final _deviceService = DeviceSnapshotService();
+  final _bundleExporter = const TestBundleExporter();
+
+  Future<List<TestLogRecord>> _recordsFuture = Future.value(const []);
+  Timer? _timer;
+  DateTime? _startedAt;
+  Duration _elapsed = Duration.zero;
+  SensitivityPreset _preset = SensitivityPreset.normal;
+  bool _wavSupported = false;
+  bool _recording = false;
+  bool _busy = true;
+  bool _exporting = false;
+  String? _activeTestId;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _recordsFuture = AppScope.of(context).captureRepository.loadRecords();
+      unawaited(_checkRecorder());
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _distanceController.dispose();
+    unawaited(_recorder.dispose());
+    super.dispose();
+  }
+
+  Future<void> _checkRecorder() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final supported = await _recorder.supportsRequiredPcmWav();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _wavSupported = supported;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _error = error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _reloadRecords() async {
+    setState(() {
+      _recordsFuture = AppScope.of(context).captureRepository.loadRecords();
+    });
+    await _recordsFuture;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Break Speed Tester')),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            _ContractPanel(wavSupported: _wavSupported),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                SizedBox(
+                  width: _fieldWidth(context),
+                  child: TextFormField(
+                    controller: _distanceController,
+                    decoration: const InputDecoration(
+                      labelText: 'Travel Distance',
+                      suffixText: 'in',
+                    ),
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    enabled: !_recording,
+                    validator: _positiveNumber,
+                  ),
+                ),
+                SizedBox(
+                  width: _fieldWidth(context),
+                  child: DropdownButtonFormField<SensitivityPreset>(
+                    initialValue: _preset,
+                    decoration: const InputDecoration(
+                      labelText: 'Sensitivity Preset',
+                    ),
+                    items: SensitivityPreset.values
+                        .map(
+                          (preset) => DropdownMenuItem(
+                            value: preset,
+                            child: Text(preset.label),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: _recording
+                        ? null
+                        : (preset) {
+                            if (preset != null) {
+                              setState(() => _preset = preset);
+                            }
+                          },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            _RecordingPanel(
+              recording: _recording,
+              elapsed: _elapsed,
+              activeTestId: _activeTestId,
+              recorder: _recorder,
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _canStart ? _startRecording : null,
+              icon: _busy
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.fiber_manual_record),
+              label: const Text('Start PCM WAV Recording'),
+            ),
+            const SizedBox(height: 8),
+            FilledButton.tonalIcon(
+              onPressed: _recording && !_busy ? _stopAndSave : null,
+              icon: const Icon(Icons.stop),
+              label: const Text('Stop and Save Original'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _recording && !_busy ? _cancelRecording : null,
+              icon: const Icon(Icons.close),
+              label: const Text('Cancel Recording'),
+            ),
+            const SizedBox(height: 24),
+            Text('Test Log', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _recording || _exporting ? null : _exportBundle,
+              icon: _exporting
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.ios_share),
+              label: const Text('Export Test Bundle'),
+            ),
+            const SizedBox(height: 12),
+            FutureBuilder<List<TestLogRecord>>(
+              future: _recordsFuture,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final records = snapshot.data ?? const [];
+                if (records.isEmpty) {
+                  return const _EmptyLedger();
+                }
+                return Column(
+                  children: records
+                      .map(
+                        (record) => Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: _TestLogTile(
+                            record: record,
+                            onChanged: _reloadRecords,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  bool get _canStart {
+    return !_busy && !_recording && _wavSupported;
+  }
+
+  double _fieldWidth(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width - 32;
+    return width > 720 ? (width - 12) / 2 : width;
+  }
+
+  String? _positiveNumber(String? value) {
+    final parsed = double.tryParse(value ?? '');
+    if (parsed == null || parsed <= 0) {
+      return 'Enter a positive distance';
+    }
+    return null;
+  }
+
+  Future<void> _startRecording() async {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    final repository = AppScope.of(context).captureRepository;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
+    try {
+      final testId = await repository.nextTestId();
+      final path = await repository.createOriginalPath(testId);
+      await _recorder.start(path);
+      _startedAt = DateTime.now();
+      _timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+        final startedAt = _startedAt;
+        if (startedAt != null && mounted) {
+          setState(() => _elapsed = DateTime.now().difference(startedAt));
+        }
+      });
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _activeTestId = testId;
+        _recording = true;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _error = error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _stopAndSave() async {
+    final testId = _activeTestId;
+    if (testId == null) {
+      return;
+    }
+    final repository = AppScope.of(context).captureRepository;
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    _timer?.cancel();
+
+    try {
+      final stoppedPath = await _recorder.stop();
+      final wavInfo = await _wavInspector.inspectFile(stoppedPath);
+      final sha256 = await _hashService.sha256ForFile(stoppedPath);
+      final device = await _deviceService.readCurrentDevice();
+      final record = TestLogRecord.fromWav(
+        testId: testId,
+        recordedAt: DateTime.now(),
+        sensitivityPreset: _preset.label,
+        travelDistanceInches: double.parse(_distanceController.text.trim()),
+        device: device,
+        wavInfo: wavInfo,
+        sha256: sha256,
+      );
+      await repository.saveRecord(record);
+
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _activeTestId = null;
+        _recording = false;
+        _elapsed = Duration.zero;
+        _startedAt = null;
+      });
+      await _reloadRecords();
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _error = error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _cancelRecording() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    _timer?.cancel();
+
+    try {
+      await _recorder.cancelAndDeleteActiveFile();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _activeTestId = null;
+        _recording = false;
+        _elapsed = Duration.zero;
+        _startedAt = null;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _error = error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _exportBundle() async {
+    final repository = AppScope.of(context).captureRepository;
+    setState(() {
+      _exporting = true;
+      _error = null;
+    });
+    try {
+      final bundle = await _bundleExporter.exportBundle(repository);
+      final result = await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(bundle.path)],
+          subject: 'Break Speed Tester bundle',
+          text: 'Break Speed Tester schema-v1 ledger and original WAV files.',
+        ),
+      );
+      if (!mounted) {
+        return;
+      }
+      final resultLabel = switch (result.status) {
+        ShareResultStatus.success => 'shared',
+        ShareResultStatus.dismissed => 'created',
+        ShareResultStatus.unavailable => 'created',
+      };
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Bundle $resultLabel: ${bundle.path}')),
+      );
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _error = error.toString());
+    } finally {
+      if (mounted) {
+        setState(() => _exporting = false);
+      }
+    }
+  }
+}
+
+class _ContractPanel extends StatelessWidget {
+  const _ContractPanel({required this.wavSupported});
+
+  final bool wavSupported;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Capture Contract',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 12),
+            _ContractLine(
+              label: 'Format',
+              value: CaptureConstants.audioEncoding,
+              ok: true,
+            ),
+            _ContractLine(
+              label: 'Sample Rate',
+              value: '${CaptureConstants.sampleRateHz} Hz',
+              ok: true,
+            ),
+            _ContractLine(
+              label: 'Channels',
+              value: '${CaptureConstants.channelCount} mono',
+              ok: true,
+            ),
+            _ContractLine(
+              label: 'WAV Encoder',
+              value: wavSupported ? 'Supported' : 'Unavailable',
+              ok: wavSupported,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ContractLine extends StatelessWidget {
+  const _ContractLine({
+    required this.label,
+    required this.value,
+    required this.ok,
+  });
+
+  final String label;
+  final String value;
+  final bool ok;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Icon(
+            ok ? Icons.check_circle : Icons.error,
+            size: 18,
+            color: ok
+                ? Theme.of(context).colorScheme.primary
+                : Theme.of(context).colorScheme.error,
+          ),
+          const SizedBox(width: 8),
+          SizedBox(width: 112, child: Text(label)),
+          Expanded(
+            child: Text(value, style: Theme.of(context).textTheme.titleSmall),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RecordingPanel extends StatelessWidget {
+  const _RecordingPanel({
+    required this.recording,
+    required this.elapsed,
+    required this.activeTestId,
+    required this.recorder,
+  });
+
+  final bool recording;
+  final Duration elapsed;
+  final String? activeTestId;
+  final PcmWavRecorder recorder;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    activeTestId ?? 'No active recording',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Text(recording ? 'Recording' : 'Idle'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Center(
+              child: Text(
+                Formatters.timer(elapsed),
+                style: Theme.of(context).textTheme.displaySmall,
+              ),
+            ),
+            const SizedBox(height: 16),
+            StreamBuilder<MicLevel>(
+              stream: recorder.levels,
+              initialData: MicLevel.silent(),
+              builder: (context, snapshot) {
+                return LevelMeter(level: snapshot.data ?? MicLevel.silent());
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TestLogTile extends StatelessWidget {
+  const _TestLogTile({required this.record, required this.onChanged});
+
+  final TestLogRecord record;
+  final VoidCallback onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final hashPrefix = record.capture.sha256.length >= 12
+        ? record.capture.sha256.substring(0, 12)
+        : record.capture.sha256;
+
+    return ListTile(
+      shape: RoundedRectangleBorder(
+        side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      leading: const Icon(Icons.audio_file),
+      title: Text(record.testId),
+      subtitle: Text(
+        '${Formatters.compactDateTime.format(record.recordedAt)}  |  '
+        '${Formatters.inches(record.input.travelDistanceInches)}  |  '
+        '${record.capture.durationMs} ms\n'
+        '${record.capture.audioEncoding}, ${record.capture.sampleRateHz} Hz, '
+        '${record.capture.channels} ch, sha256 $hashPrefix',
+      ),
+      trailing: IconButton(
+        tooltip: 'Review waveform',
+        onPressed: () async {
+          final changed = await Navigator.of(context).push<bool>(
+            MaterialPageRoute<bool>(
+              builder: (_) => WaveformReviewScreen(testId: record.testId),
+            ),
+          );
+          if (changed == true) {
+            onChanged();
+          }
+        },
+        icon: const Icon(Icons.waves),
+      ),
+      isThreeLine: true,
+    );
+  }
+}
+
+class _EmptyLedger extends StatelessWidget {
+  const _EmptyLedger();
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+      ),
+      child: const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: Text('No test-log records yet')),
+      ),
+    );
+  }
+}
