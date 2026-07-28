@@ -154,7 +154,15 @@ class _ComparisonTile extends StatelessWidget {
         side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
         borderRadius: BorderRadius.circular(8),
       ),
-      title: Text(record.testId),
+      title: Row(
+        children: [
+          Expanded(child: Text(record.testId)),
+          Text(
+            _autoMphLabel(auto),
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+        ],
+      ),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -162,8 +170,7 @@ class _ComparisonTile extends StatelessWidget {
             'Auto',
             auto.speedMph == null
                 ? 'not run'
-                : '${Formatters.mph(auto.speedMph!)} | '
-                      '${Formatters.milliseconds(auto.gapMs ?? 0)} | '
+                : '${Formatters.milliseconds(auto.gapMs ?? 0)} | '
                       '${auto.engineSelfGrade?.label ?? 'Ungraded'}',
           ),
           _inline(
@@ -191,6 +198,15 @@ class _ComparisonTile extends StatelessWidget {
       ),
       isThreeLine: true,
     );
+  }
+
+  String _autoMphLabel(AutoDetectionResult auto) {
+    if (auto.detectedPairValid != true ||
+        auto.engineSelfGrade == AccuracyGrade.unreliable ||
+        auto.speedMph == null) {
+      return '—';
+    }
+    return Formatters.mph(auto.speedMph!);
   }
 
   Widget _tuningRunLine(DetectionRunRecord run) {

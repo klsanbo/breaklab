@@ -5,7 +5,7 @@ class CaptureConstants {
   static const appName = 'BreakLab Tester';
   static const buildVersion = '0.1.0+1';
   static const detectionEngineVersion = '0.1.0';
-  static const captureSchemaVersion = 1;
+  static const captureSchemaVersion = 2;
   static const sampleRateHz = 48000;
   static const channelCount = 1;
   static const bitDepth = 16;

@@ -7,6 +7,7 @@ import '../../core/capture_constants.dart';
 import '../../core/formatters.dart';
 import '../../models/detection_settings.dart';
 import '../../models/sensitivity_preset.dart';
+import '../../models/table_size_preset.dart';
 import '../../models/test_log_record.dart';
 import '../../services/audio/original_hash_service.dart';
 import '../../services/audio/pcm_wav_recorder.dart';
@@ -31,7 +32,7 @@ class RecordTestScreen extends StatefulWidget {
 
 class _RecordTestScreenState extends State<RecordTestScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _distanceController = TextEditingController(text: '100.00');
+  final _distanceController = TextEditingController(text: '36.75');
   final _recorder = PcmWavRecorder();
   final _wavInspector = const WavInspector();
   final _hashService = const OriginalHashService();
@@ -45,6 +46,7 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
   Timer? _timer;
   DateTime? _startedAt;
   Duration _elapsed = Duration.zero;
+  TableSizePreset _tableSizePreset = TableSizePreset.bar7;
   SensitivityPreset _preset = SensitivityPreset.normal;
   bool _wavSupported = false;
   bool _recording = false;
@@ -120,19 +122,54 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
               children: [
                 SizedBox(
                   width: _fieldWidth(context),
-                  child: TextFormField(
-                    controller: _distanceController,
-                    decoration: const InputDecoration(
-                      labelText: 'Travel Distance',
-                      suffixText: 'in',
-                    ),
-                    keyboardType: const TextInputType.numberWithOptions(
-                      decimal: true,
-                    ),
-                    enabled: !_recording,
-                    validator: _positiveNumber,
+                  child: DropdownButtonFormField<TableSizePreset>(
+                    initialValue: _tableSizePreset,
+                    decoration: const InputDecoration(labelText: 'Table Size'),
+                    items: TableSizePreset.values
+                        .map(
+                          (preset) => DropdownMenuItem(
+                            value: preset,
+                            child: Text(preset.label),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: _recording
+                        ? null
+                        : (preset) {
+                            if (preset != null) {
+                              _selectTableSize(preset);
+                            }
+                          },
                   ),
                 ),
+                if (_tableSizePreset.requiresManualDistance)
+                  SizedBox(
+                    width: _fieldWidth(context),
+                    child: TextFormField(
+                      controller: _distanceController,
+                      decoration: const InputDecoration(
+                        labelText: 'Custom Travel Distance',
+                        suffixText: 'in',
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      enabled: !_recording,
+                      validator: _positiveNumber,
+                    ),
+                  )
+                else
+                  SizedBox(
+                    width: _fieldWidth(context),
+                    child: InputDecorator(
+                      decoration: const InputDecoration(
+                        labelText: 'Resolved Travel Distance',
+                      ),
+                      child: Text(
+                        Formatters.inches(_resolvedTravelDistanceInches),
+                      ),
+                    ),
+                  ),
                 SizedBox(
                   width: _fieldWidth(context),
                   child: DropdownButtonFormField<SensitivityPreset>(
@@ -288,6 +325,22 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
     return null;
   }
 
+  double get _resolvedTravelDistanceInches {
+    return _tableSizePreset.travelDistanceInches ??
+        double.tryParse(_distanceController.text.trim()) ??
+        0;
+  }
+
+  void _selectTableSize(TableSizePreset preset) {
+    setState(() {
+      _tableSizePreset = preset;
+      final presetDistance = preset.travelDistanceInches;
+      if (presetDistance != null) {
+        _distanceController.text = presetDistance.toStringAsFixed(2);
+      }
+    });
+  }
+
   Future<void> _startRecording() async {
     if (!_formKey.currentState!.validate()) {
       return;
@@ -351,7 +404,8 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
         testId: testId,
         recordedAt: DateTime.now(),
         sensitivityPreset: _preset.label,
-        travelDistanceInches: double.parse(_distanceController.text.trim()),
+        tableSizePreset: _tableSizePreset.code,
+        travelDistanceInches: _resolvedTravelDistanceInches,
         device: device,
         wavInfo: wavInfo,
         sha256: sha256,
@@ -652,55 +706,149 @@ class _TestLogTile extends StatelessWidget {
     final hashPrefix = record.capture.sha256.length >= 12
         ? record.capture.sha256.substring(0, 12)
         : record.capture.sha256;
+    final auto = record.autoResult;
+    final manual = record.manualResult;
 
-    return ListTile(
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
         borderRadius: BorderRadius.circular(8),
       ),
-      leading: const Icon(Icons.audio_file),
-      title: Text(record.testId),
-      subtitle: Text(
-        '${Formatters.compactDateTime.format(record.recordedAt)}  |  '
-        '${Formatters.inches(record.input.travelDistanceInches)}  |  '
-        '${record.capture.durationMs} ms\n'
-        '${record.capture.audioEncoding}, ${record.capture.sampleRateHz} Hz, '
-        '${record.capture.channels} ch, sha256 $hashPrefix',
-      ),
-      trailing: SizedBox(
-        width: 96,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            IconButton(
-              tooltip: 'Run detection',
-              onPressed: processing ? null : onRunDetection,
-              icon: processing
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.auto_awesome),
-            ),
-            IconButton(
-              tooltip: 'Review waveform',
-              onPressed: () async {
-                final changed = await Navigator.of(context).push<bool>(
-                  MaterialPageRoute<bool>(
-                    builder: (_) => WaveformReviewScreen(testId: record.testId),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.only(top: 2, right: 10),
+                  child: Icon(Icons.audio_file),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        record.testId,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${Formatters.compactDateTime.format(record.recordedAt)} | '
+                        '${_tableLabel(record.input.tableSizePreset)} | '
+                        '${Formatters.inches(record.input.travelDistanceInches)}',
+                      ),
+                      Text(
+                        '${record.capture.durationMs} ms | '
+                        '${record.capture.audioEncoding}, '
+                        '${record.capture.sampleRateHz} Hz, '
+                        '${record.capture.channels} ch, sha256 $hashPrefix',
+                      ),
+                    ],
                   ),
-                );
-                if (changed == true) {
-                  onChanged();
-                }
-              },
-              icon: const Icon(Icons.waves),
+                ),
+                const SizedBox(width: 10),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      _autoMphLabel(auto),
+                      style: Theme.of(context).textTheme.headlineMedium,
+                    ),
+                    Text(_autoStatusLabel(auto)),
+                  ],
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(_manualStatusLabel(manual, record.comparison)),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                IconButton(
+                  tooltip: 'Run detection',
+                  onPressed: processing ? null : onRunDetection,
+                  icon: processing
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.auto_awesome),
+                ),
+                IconButton(
+                  tooltip: 'Review waveform',
+                  onPressed: () async {
+                    final changed = await Navigator.of(context).push<bool>(
+                      MaterialPageRoute<bool>(
+                        builder: (_) =>
+                            WaveformReviewScreen(testId: record.testId),
+                      ),
+                    );
+                    if (changed == true) {
+                      onChanged();
+                    }
+                  },
+                  icon: const Icon(Icons.waves),
+                ),
+              ],
             ),
           ],
         ),
       ),
-      isThreeLine: true,
     );
+  }
+
+  String _autoMphLabel(AutoDetectionResult auto) {
+    if (auto.detectedPairValid != true ||
+        auto.engineSelfGrade == AccuracyGrade.unreliable ||
+        auto.speedMph == null) {
+      return '—';
+    }
+    return Formatters.mph(auto.speedMph!);
+  }
+
+  String _autoStatusLabel(AutoDetectionResult auto) {
+    final grade = auto.engineSelfGrade;
+    if (grade == null) {
+      return 'Auto not run';
+    }
+    if (grade == AccuracyGrade.unreliable || auto.detectedPairValid == false) {
+      return 'Unreliable';
+    }
+    final gap = auto.gapMs == null
+        ? 'gap pending'
+        : Formatters.milliseconds(auto.gapMs!);
+    return '${grade.label} | $gap';
+  }
+
+  String _manualStatusLabel(
+    ManualReviewResult manual,
+    AutoManualComparisonResult comparison,
+  ) {
+    final manualMph = manual.speedMph;
+    if (manualMph == null) {
+      return 'Manual: not reviewed';
+    }
+    final diff = comparison.mphDiffSigned;
+    final diffLabel = diff == null
+        ? 'diff pending'
+        : 'diff ${_signedMph(diff)}';
+    return 'Manual: ${Formatters.mph(manualMph)} | $diffLabel';
+  }
+
+  String _signedMph(double value) {
+    final prefix = value > 0 ? '+' : '';
+    return '$prefix${value.toStringAsFixed(2)} MPH';
+  }
+
+  String _tableLabel(String? tableSizePreset) {
+    if (tableSizePreset == null) {
+      return 'Legacy';
+    }
+    return TableSizePreset.fromCode(tableSizePreset).label;
   }
 }
 

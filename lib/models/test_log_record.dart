@@ -1,5 +1,6 @@
 import '../core/capture_constants.dart';
 import 'device_snapshot.dart';
+import 'table_size_preset.dart';
 import 'wav_audio_info.dart';
 
 /// Engine self-grade values written by the detection engine.
@@ -22,7 +23,7 @@ enum AccuracyGrade {
   }
 }
 
-/// Schema-v1 test log record. It is created at capture time and updated later.
+/// Test log record. It is created at capture time and updated later.
 class TestLogRecord {
   const TestLogRecord({
     required this.schemaVersion,
@@ -86,6 +87,7 @@ class TestLogRecord {
     required String testId,
     required DateTime recordedAt,
     required String sensitivityPreset,
+    required String tableSizePreset,
     required double travelDistanceInches,
     required DeviceSnapshot device,
     required WavAudioInfo wavInfo,
@@ -102,6 +104,7 @@ class TestLogRecord {
       input: TestLogInput(
         travelDistanceInches: travelDistanceInches,
         sensitivityPreset: sensitivityPreset,
+        tableSizePreset: tableSizePreset,
       ),
       autoResult: const AutoDetectionResult.pending(),
       manualResult: const ManualReviewResult.pending(),
@@ -118,7 +121,7 @@ class TestLogRecord {
       'detectionEngineVersion': detectionEngineVersion,
       'device': device.toJson(),
       'capture': capture.toJson(),
-      'input': input.toJson(),
+      'input': input.toJson(schemaVersion: schemaVersion),
       'autoResult': autoResult.toJson(),
       'manualResult': manualResult.toJson(),
       'comparison': comparison.toJson(),
@@ -260,16 +263,22 @@ class TestLogInput {
   const TestLogInput({
     required this.travelDistanceInches,
     required this.sensitivityPreset,
+    required this.tableSizePreset,
   });
 
   final double travelDistanceInches;
   final String sensitivityPreset;
+  final String? tableSizePreset;
 
-  Map<String, dynamic> toJson() {
-    return {
+  Map<String, dynamic> toJson({required int schemaVersion}) {
+    final json = {
       'travelDistanceInches': travelDistanceInches,
       'sensitivityPreset': sensitivityPreset,
     };
+    if (schemaVersion >= 2) {
+      json['tableSizePreset'] = tableSizePreset ?? TableSizePreset.custom.code;
+    }
+    return json;
   }
 
   factory TestLogInput.fromJson(Map<String, dynamic> json) {
@@ -279,6 +288,7 @@ class TestLogInput {
       sensitivityPreset:
           json['sensitivityPreset'] as String? ??
           CaptureConstants.defaultSensitivityPreset,
+      tableSizePreset: json['tableSizePreset'] as String?,
     );
   }
 
@@ -289,6 +299,7 @@ class TestLogInput {
       sensitivityPreset:
           json['sensitivityPreset'] as String? ??
           CaptureConstants.defaultSensitivityPreset,
+      tableSizePreset: null,
     );
   }
 }
