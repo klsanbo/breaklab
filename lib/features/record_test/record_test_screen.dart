@@ -720,6 +720,7 @@ class _IntentProtocolPanel extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             SegmentedButton<BreakIntent>(
+              showSelectedIcon: false,
               segments: BreakIntent.values
                   .map(
                     (intent) => ButtonSegment<BreakIntent>(
