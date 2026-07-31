@@ -1,4 +1,5 @@
 import '../core/capture_constants.dart';
+import 'break_intent.dart';
 import 'device_snapshot.dart';
 import 'table_size_preset.dart';
 import 'wav_audio_info.dart';
@@ -28,6 +29,7 @@ class TestLogRecord {
   const TestLogRecord({
     required this.schemaVersion,
     required this.testId,
+    required this.breakNumber,
     required this.recordedAt,
     required this.appBuildVersion,
     required this.detectionEngineVersion,
@@ -41,6 +43,7 @@ class TestLogRecord {
 
   final int schemaVersion;
   final String testId;
+  final int? breakNumber;
   final DateTime recordedAt;
   final String appBuildVersion;
   final String detectionEngineVersion;
@@ -57,6 +60,7 @@ class TestLogRecord {
   TestLogRecord copyWith({
     int? schemaVersion,
     String? testId,
+    int? breakNumber,
     DateTime? recordedAt,
     String? appBuildVersion,
     String? detectionEngineVersion,
@@ -70,6 +74,7 @@ class TestLogRecord {
     return TestLogRecord(
       schemaVersion: schemaVersion ?? this.schemaVersion,
       testId: testId ?? this.testId,
+      breakNumber: breakNumber ?? this.breakNumber,
       recordedAt: recordedAt ?? this.recordedAt,
       appBuildVersion: appBuildVersion ?? this.appBuildVersion,
       detectionEngineVersion:
@@ -85,7 +90,9 @@ class TestLogRecord {
 
   factory TestLogRecord.fromWav({
     required String testId,
+    required int breakNumber,
     required DateTime recordedAt,
+    required BreakIntent intent,
     required String sensitivityPreset,
     required String tableSizePreset,
     required double travelDistanceInches,
@@ -96,6 +103,7 @@ class TestLogRecord {
     return TestLogRecord(
       schemaVersion: CaptureConstants.captureSchemaVersion,
       testId: testId,
+      breakNumber: breakNumber,
       recordedAt: recordedAt,
       appBuildVersion: CaptureConstants.buildVersion,
       detectionEngineVersion: CaptureConstants.detectionEngineVersion,
@@ -105,6 +113,7 @@ class TestLogRecord {
         travelDistanceInches: travelDistanceInches,
         sensitivityPreset: sensitivityPreset,
         tableSizePreset: tableSizePreset,
+        intent: intent,
       ),
       autoResult: const AutoDetectionResult.pending(),
       manualResult: const ManualReviewResult.pending(),
@@ -116,6 +125,7 @@ class TestLogRecord {
     return {
       'schemaVersion': schemaVersion,
       'testId': testId,
+      if (schemaVersion >= 3) 'breakNumber': breakNumber,
       'recordedAt': recordedAt.toIso8601String(),
       'appBuildVersion': appBuildVersion,
       'detectionEngineVersion': detectionEngineVersion,
@@ -124,7 +134,7 @@ class TestLogRecord {
       'input': input.toJson(schemaVersion: schemaVersion),
       'autoResult': autoResult.toJson(),
       'manualResult': manualResult.toJson(),
-      'comparison': comparison.toJson(),
+      'comparison': comparison.toJson(schemaVersion: schemaVersion),
     };
   }
 
@@ -132,10 +142,9 @@ class TestLogRecord {
     final captureJson = (json['capture'] as Map?)?.cast<String, dynamic>();
     final inputJson = (json['input'] as Map?)?.cast<String, dynamic>();
     return TestLogRecord(
-      schemaVersion:
-          json['schemaVersion'] as int? ??
-          CaptureConstants.captureSchemaVersion,
+      schemaVersion: json['schemaVersion'] as int? ?? 1,
       testId: json['testId'] as String? ?? '',
+      breakNumber: json['breakNumber'] as int?,
       recordedAt:
           DateTime.tryParse(
             json['recordedAt'] as String? ?? json['createdAt'] as String? ?? '',
@@ -264,11 +273,13 @@ class TestLogInput {
     required this.travelDistanceInches,
     required this.sensitivityPreset,
     required this.tableSizePreset,
+    required this.intent,
   });
 
   final double travelDistanceInches;
   final String sensitivityPreset;
   final String? tableSizePreset;
+  final BreakIntent? intent;
 
   Map<String, dynamic> toJson({required int schemaVersion}) {
     final json = {
@@ -277,6 +288,9 @@ class TestLogInput {
     };
     if (schemaVersion >= 2) {
       json['tableSizePreset'] = tableSizePreset ?? TableSizePreset.custom.code;
+    }
+    if (schemaVersion >= 3) {
+      json['intent'] = (intent ?? BreakIntent.medium).code;
     }
     return json;
   }
@@ -289,6 +303,7 @@ class TestLogInput {
           json['sensitivityPreset'] as String? ??
           CaptureConstants.defaultSensitivityPreset,
       tableSizePreset: json['tableSizePreset'] as String?,
+      intent: BreakIntent.fromCodeOrNull(json['intent'] as String?),
     );
   }
 
@@ -300,6 +315,7 @@ class TestLogInput {
           json['sensitivityPreset'] as String? ??
           CaptureConstants.defaultSensitivityPreset,
       tableSizePreset: null,
+      intent: null,
     );
   }
 }
@@ -470,6 +486,7 @@ class AutoManualComparisonResult {
     required this.actualGradeFromManualDiff,
     required this.selfGradeClaimToleranceMph,
     required this.actualDiffWithinSelfGradeClaim,
+    this.comparisonMph,
   });
 
   const AutoManualComparisonResult.pending()
@@ -478,7 +495,8 @@ class AutoManualComparisonResult {
       gapDiffMs = null,
       actualGradeFromManualDiff = null,
       selfGradeClaimToleranceMph = null,
-      actualDiffWithinSelfGradeClaim = null;
+      actualDiffWithinSelfGradeClaim = null,
+      comparisonMph = null;
 
   final double? mphDiffSigned;
   final double? mphDiffAbsolute;
@@ -486,9 +504,22 @@ class AutoManualComparisonResult {
   final AccuracyGrade? actualGradeFromManualDiff;
   final double? selfGradeClaimToleranceMph;
   final bool? actualDiffWithinSelfGradeClaim;
+  final double? comparisonMph;
 
-  Map<String, dynamic> toJson() {
-    return {
+  AutoManualComparisonResult withComparisonMph(double? value) {
+    return AutoManualComparisonResult(
+      mphDiffSigned: mphDiffSigned,
+      mphDiffAbsolute: mphDiffAbsolute,
+      gapDiffMs: gapDiffMs,
+      actualGradeFromManualDiff: actualGradeFromManualDiff,
+      selfGradeClaimToleranceMph: selfGradeClaimToleranceMph,
+      actualDiffWithinSelfGradeClaim: actualDiffWithinSelfGradeClaim,
+      comparisonMph: value,
+    );
+  }
+
+  Map<String, dynamic> toJson({int schemaVersion = 1}) {
+    final json = {
       'mphDiffSigned': mphDiffSigned,
       'mphDiffAbsolute': mphDiffAbsolute,
       'gapDiffMs': gapDiffMs,
@@ -496,6 +527,10 @@ class AutoManualComparisonResult {
       'selfGradeClaimToleranceMph': selfGradeClaimToleranceMph,
       'actualDiffWithinSelfGradeClaim': actualDiffWithinSelfGradeClaim,
     };
+    if (schemaVersion >= 3) {
+      json['comparisonMph'] = comparisonMph;
+    }
+    return json;
   }
 
   factory AutoManualComparisonResult.fromJson(Map<String, dynamic> json) {
@@ -512,6 +547,7 @@ class AutoManualComparisonResult {
           ?.toDouble(),
       actualDiffWithinSelfGradeClaim:
           json['actualDiffWithinSelfGradeClaim'] as bool?,
+      comparisonMph: (json['comparisonMph'] as num?)?.toDouble(),
     );
   }
 }

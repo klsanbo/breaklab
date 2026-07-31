@@ -326,6 +326,7 @@ class _WaveformReviewScreenState extends State<WaveformReviewScreen> {
     final comparison = _comparison.compare(
       autoResult: load.record.autoResult,
       manualResult: manual,
+      comparisonMph: load.record.comparison.comparisonMph,
     );
     final updated = load.record.copyWith(
       manualResult: manual,

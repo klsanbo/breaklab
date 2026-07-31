@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/capture_constants.dart';
 import '../../core/formatters.dart';
+import '../../models/break_intent.dart';
 import '../../models/detection_settings.dart';
 import '../../models/sensitivity_preset.dart';
 import '../../models/table_size_preset.dart';
@@ -22,6 +23,7 @@ import '../../widgets/level_meter.dart';
 import '../compare/compare_screen.dart';
 import '../preset_tuning/preset_tuning_screen.dart';
 import '../waveform_review/waveform_review_screen.dart';
+import 'capture_protocol.dart';
 
 class RecordTestScreen extends StatefulWidget {
   const RecordTestScreen({super.key});
@@ -41,6 +43,7 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
   final _wavReader = const WavPcmReader();
   final _detectionEngine = const BreakLabDetectionEngine();
   final _comparisonService = const ComparisonService();
+  final _protocol = CaptureProtocol();
 
   Future<List<TestLogRecord>> _recordsFuture = Future.value(const []);
   Timer? _timer;
@@ -53,6 +56,7 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
   bool _busy = true;
   bool _exporting = false;
   String? _activeTestId;
+  ArmedCapture? _activeCapture;
   String? _processingTestId;
   String? _error;
 
@@ -197,10 +201,25 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
               ],
             ),
             const SizedBox(height: 20),
+            _IntentProtocolPanel(
+              selectedIntent: _protocol.selectedIntent,
+              activeIntent: _activeCapture?.intent,
+              nextBreakNumber:
+                  _activeCapture?.breakNumber ?? _protocol.nextBreakNumber,
+              counts: _protocol.counts,
+              complete: _protocol.isComplete,
+              enabled: !_recording && !_busy,
+              onIntentChanged: (intent) {
+                setState(() => _protocol.select(intent));
+              },
+            ),
+            const SizedBox(height: 16),
             _RecordingPanel(
               recording: _recording,
               elapsed: _elapsed,
               activeTestId: _activeTestId,
+              activeCapture: _activeCapture,
+              nextBreakNumber: _protocol.nextBreakNumber,
               recorder: _recorder,
             ),
             if (_error != null) ...[
@@ -295,6 +314,8 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
                             onChanged: _reloadRecords,
                             processing: _processingTestId == record.testId,
                             onRunDetection: () => _runDetection(record),
+                            onComparisonMphSaved: (value) =>
+                                _saveComparisonMph(record, value),
                           ),
                         ),
                       )
@@ -347,6 +368,7 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
     }
 
     final repository = AppScope.of(context).captureRepository;
+    final armedCapture = _protocol.arm();
     setState(() {
       _busy = true;
       _error = null;
@@ -368,6 +390,7 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
       }
       setState(() {
         _activeTestId = testId;
+        _activeCapture = armedCapture;
         _recording = true;
       });
     } catch (error) {
@@ -384,7 +407,8 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
 
   Future<void> _stopAndSave() async {
     final testId = _activeTestId;
-    if (testId == null) {
+    final activeCapture = _activeCapture;
+    if (testId == null || activeCapture == null) {
       return;
     }
     final repository = AppScope.of(context).captureRepository;
@@ -402,7 +426,9 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
       final device = await _deviceService.readCurrentDevice();
       final record = TestLogRecord.fromWav(
         testId: testId,
+        breakNumber: activeCapture.breakNumber,
         recordedAt: DateTime.now(),
+        intent: activeCapture.intent,
         sensitivityPreset: _preset.label,
         tableSizePreset: _tableSizePreset.code,
         travelDistanceInches: _resolvedTravelDistanceInches,
@@ -411,12 +437,14 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
         sha256: sha256,
       );
       await repository.saveRecord(record);
+      _protocol.complete(activeCapture);
 
       if (!mounted) {
         return;
       }
       setState(() {
         _activeTestId = null;
+        _activeCapture = null;
         _recording = false;
         _elapsed = Duration.zero;
         _startedAt = null;
@@ -448,6 +476,7 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
       }
       setState(() {
         _activeTestId = null;
+        _activeCapture = null;
         _recording = false;
         _elapsed = Duration.zero;
         _startedAt = null;
@@ -476,7 +505,7 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
         ShareParams(
           files: [XFile(bundle.path)],
           subject: 'BreakLab Tester bundle',
-          text: 'BreakLab Tester schema-v1 ledger and original WAV files.',
+          text: 'BreakLab Tester ledger and original WAV files.',
         ),
       );
       if (!mounted) {
@@ -529,6 +558,7 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
             ? _comparisonService.compare(
                 autoResult: autoResult,
                 manualResult: manual,
+                comparisonMph: record.comparison.comparisonMph,
               )
             : record.comparison,
       );
@@ -550,6 +580,21 @@ class _RecordTestScreenState extends State<RecordTestScreen> {
       if (mounted) {
         setState(() => _processingTestId = null);
       }
+    }
+  }
+
+  Future<void> _saveComparisonMph(
+    TestLogRecord record,
+    double? comparisonMph,
+  ) async {
+    final repository = AppScope.of(context).captureRepository;
+    final latest = await repository.findRecord(record.testId) ?? record;
+    final updated = latest.copyWith(
+      comparison: latest.comparison.withComparisonMph(comparisonMph),
+    );
+    await repository.saveRecord(updated);
+    if (mounted) {
+      await _reloadRecords();
     }
   }
 }
@@ -634,17 +679,151 @@ class _ContractLine extends StatelessWidget {
   }
 }
 
+class _IntentProtocolPanel extends StatelessWidget {
+  const _IntentProtocolPanel({
+    required this.selectedIntent,
+    required this.activeIntent,
+    required this.nextBreakNumber,
+    required this.counts,
+    required this.complete,
+    required this.enabled,
+    required this.onIntentChanged,
+  });
+
+  final BreakIntent selectedIntent;
+  final BreakIntent? activeIntent;
+  final int nextBreakNumber;
+  final Map<BreakIntent, int> counts;
+  final bool complete;
+  final bool enabled;
+  final ValueChanged<BreakIntent> onIntentChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final visibleIntent = activeIntent ?? selectedIntent;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Break #$nextBreakNumber',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                Text('Next tag: ${visibleIntent.label}'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SegmentedButton<BreakIntent>(
+              segments: BreakIntent.values
+                  .map(
+                    (intent) => ButtonSegment<BreakIntent>(
+                      value: intent,
+                      label: Text(intent.label),
+                    ),
+                  )
+                  .toList(),
+              selected: {visibleIntent},
+              onSelectionChanged: enabled
+                  ? (selection) => onIntentChanged(selection.first)
+                  : null,
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: BreakIntent.values
+                  .map(
+                    (intent) => _ProtocolBucket(
+                      intent: intent,
+                      count: counts[intent] ?? 0,
+                    ),
+                  )
+                  .toList(),
+            ),
+            if (complete) ...[
+              const SizedBox(height: 12),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    'FIELD PROTOCOL COMPLETE',
+                    style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                      color: Theme.of(context).colorScheme.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProtocolBucket extends StatelessWidget {
+  const _ProtocolBucket({required this.intent, required this.count});
+
+  final BreakIntent intent;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final complete = count >= 5;
+    final colorScheme = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: complete ? colorScheme.primaryContainer : colorScheme.surface,
+        border: Border.all(
+          color: complete ? colorScheme.primary : colorScheme.outlineVariant,
+        ),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (complete) ...[
+              Icon(Icons.check_circle, size: 16, color: colorScheme.primary),
+              const SizedBox(width: 5),
+            ],
+            Text('${intent.label} $count/5'),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _RecordingPanel extends StatelessWidget {
   const _RecordingPanel({
     required this.recording,
     required this.elapsed,
     required this.activeTestId,
+    required this.activeCapture,
+    required this.nextBreakNumber,
     required this.recorder,
   });
 
   final bool recording;
   final Duration elapsed;
   final String? activeTestId;
+  final ArmedCapture? activeCapture;
+  final int nextBreakNumber;
   final PcmWavRecorder recorder;
 
   @override
@@ -659,11 +838,16 @@ class _RecordingPanel extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    activeTestId ?? 'No active recording',
+                    activeTestId ?? 'Ready for break #$nextBreakNumber',
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                Text(recording ? 'Recording' : 'Idle'),
+                Text(
+                  recording
+                      ? 'Recording #${activeCapture?.breakNumber ?? nextBreakNumber} '
+                            '${activeCapture?.intent.label ?? ''}'
+                      : 'Idle',
+                ),
               ],
             ),
             const SizedBox(height: 12),
@@ -694,12 +878,14 @@ class _TestLogTile extends StatelessWidget {
     required this.onChanged,
     required this.processing,
     required this.onRunDetection,
+    required this.onComparisonMphSaved,
   });
 
   final TestLogRecord record;
   final VoidCallback onChanged;
   final bool processing;
   final VoidCallback onRunDetection;
+  final Future<void> Function(double? value) onComparisonMphSaved;
 
   @override
   Widget build(BuildContext context) {
@@ -737,6 +923,8 @@ class _TestLogTile extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(
                         '${Formatters.compactDateTime.format(record.recordedAt)} | '
+                        '${_breakNumberLabel(record.breakNumber)} | '
+                        '${_intentLabel(record.input.intent)} | '
                         '${_tableLabel(record.input.tableSizePreset)} | '
                         '${Formatters.inches(record.input.travelDistanceInches)}',
                       ),
@@ -764,6 +952,11 @@ class _TestLogTile extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             Text(_manualStatusLabel(manual, record.comparison)),
+            const SizedBox(height: 8),
+            _ComparisonMphField(
+              value: record.comparison.comparisonMph,
+              onSave: onComparisonMphSaved,
+            ),
             const SizedBox(height: 8),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
@@ -849,6 +1042,110 @@ class _TestLogTile extends StatelessWidget {
       return 'Legacy';
     }
     return TableSizePreset.fromCode(tableSizePreset).label;
+  }
+
+  String _breakNumberLabel(int? breakNumber) {
+    return breakNumber == null ? 'Break legacy' : 'Break #$breakNumber';
+  }
+
+  String _intentLabel(BreakIntent? intent) {
+    return intent == null ? 'Intent legacy' : intent.label;
+  }
+}
+
+class _ComparisonMphField extends StatefulWidget {
+  const _ComparisonMphField({required this.value, required this.onSave});
+
+  final double? value;
+  final Future<void> Function(double? value) onSave;
+
+  @override
+  State<_ComparisonMphField> createState() => _ComparisonMphFieldState();
+}
+
+class _ComparisonMphFieldState extends State<_ComparisonMphField> {
+  late final TextEditingController _controller;
+  String? _error;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: _formatValue(widget.value));
+  }
+
+  @override
+  void didUpdateWidget(covariant _ComparisonMphField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value) {
+      _controller.text = _formatValue(widget.value);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _controller,
+            enabled: !_saving,
+            decoration: InputDecoration(
+              labelText: 'Break Speed MPH',
+              suffixText: 'MPH',
+              errorText: _error,
+            ),
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _save(),
+          ),
+        ),
+        const SizedBox(width: 8),
+        OutlinedButton.icon(
+          onPressed: _saving ? null : _save,
+          icon: _saving
+              ? const SizedBox.square(
+                  dimension: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.save),
+          label: const Text('Save'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _save() async {
+    final raw = _controller.text.trim();
+    final parsed = raw.isEmpty ? null : double.tryParse(raw);
+    if (raw.isNotEmpty && parsed == null) {
+      setState(() => _error = 'Enter a number or leave blank');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onSave(parsed);
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
+  }
+
+  String _formatValue(double? value) {
+    if (value == null) {
+      return '';
+    }
+    return value.toStringAsFixed(1);
   }
 }
 

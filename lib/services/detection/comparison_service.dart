@@ -8,6 +8,7 @@ class ComparisonService {
   AutoManualComparisonResult compare({
     required AutoDetectionResult autoResult,
     required ManualReviewResult manualResult,
+    double? comparisonMph,
   }) {
     final autoMph = autoResult.speedMph;
     final manualMph = manualResult.speedMph;
@@ -28,7 +29,7 @@ class ComparisonService {
         actualGradeFromManualDiff: AccuracyGrade.unreliable,
         selfGradeClaimToleranceMph: null,
         actualDiffWithinSelfGradeClaim: false,
-      );
+      ).withComparisonMph(comparisonMph);
     }
 
     final signedDiff = autoMph - manualMph;
@@ -42,6 +43,7 @@ class ComparisonService {
       selfGradeClaimToleranceMph: tolerance,
       actualDiffWithinSelfGradeClaim:
           tolerance != null && absoluteDiff <= tolerance,
+      comparisonMph: comparisonMph,
     );
   }
 }
